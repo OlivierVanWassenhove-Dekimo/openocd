@@ -205,7 +205,14 @@ static int aarch64_read_prsr(struct target *target, uint32_t *prsr)
 	if (retval != ERROR_OK)
 		return retval;
 
-	armv8->sticky_reset |= *prsr & PRSR_SR;
+	if (*prsr & PRSR_SR) {
+		armv8->sticky_reset = true;
+		/* A system reset may also reset DP SELECT and MEM-AP CSW/TAR.
+		 * The atomic PRSR read has drained the queue, so invalidate all
+		 * AP caches before subsequent debug or system-bus accesses.
+		 */
+		dap_invalidate_cache(armv8->debug_ap->dap);
+	}
 	return ERROR_OK;
 }
 
