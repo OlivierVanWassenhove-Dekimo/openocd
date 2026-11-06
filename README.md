@@ -5,6 +5,8 @@ To facilitate debugging the Agilex HPS, this repository comes with some addition
 - Integration with Intel's old [`aji_openocd`](https://github.com/intel/aji_openocd) fork, which has been merged back into modern upstream OpenOCD. This allows communication with the Agilex SDM over the proprietary JTAG USB Blaster interface as long as Altera's `jtagd` or `jtagserver.exe` is running in the background.
 - AArch64 MRS/MSR instruction support to access and modify system registers
 - Warm reset implemented via a trampoline executing the `system_reset2` PSCI procedure via an SMC call. You'll need a bootloader like ATF-A that implements said PSCI interface.
+- Warm reset system bus access via DAP "recovery " mechanism: for currently unknown reasons, accessing the system bus after a warm reset normally fails. The config automatically resets the DAP just after a reset, detected via the reset-status value 3 in System Manager
+`BOOT_SCRATCH_COLD_3[5:2]` (`0x10d1220c`, mask `0x3c`, ready value `0x0c`).
 
 # Welcome to OpenOCD
 
