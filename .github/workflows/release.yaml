@@ -37,6 +37,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Trust the checkout inside the build container
+        # Checkout configures a temporary Git home; later steps use the job's home.
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
       - name: Select the release tag
         id: release_tag
         run: |
