@@ -1,0 +1,126 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+
+name: OpenOCD Linux x86-64 Release
+
+on:
+  push:
+    branches: [master]
+
+# Serialize builds and releases so an older run cannot replace a newer release.
+concurrency:
+  group: openocd-linux-release-master
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-24.04
+    container: debian:trixie-slim
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      release_tag: ${{ steps.release_tag.outputs.tag }}
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            git ca-certificates build-essential libtool binutils-gold \
+            autoconf automake pkg-config libjim-dev
+
+      - name: Check out the pushed commit
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Select the release tag
+        id: release_tag
+        run: |
+          # Prefer the highest version-sorted tag on this commit, excluding the rolling tag.
+          tag=$(git for-each-ref --points-at HEAD --exclude=refs/tags/latest \
+            --sort=-version:refname --count=1 --format='%(refname:strip=2)' refs/tags)
+          echo "tag=${tag:-latest}" >> "$GITHUB_OUTPUT"
+
+      - name: Build OpenOCD with the Intel AJI client
+        env:
+          LIBAJI_REV: 5d9c7824204d1de343071ec28a4363d65156e61e
+        run: |
+          libaji_dir="$RUNNER_TEMP/libaji_client"
+          git clone https://github.com/intel/libaji_client.git "$libaji_dir"
+          (
+            cd "$libaji_dir"
+            git checkout --detach "$LIBAJI_REV"
+            git apply "$GITHUB_WORKSPACE/libaji.gitpatch"
+            ./bootstrap
+            ./configure
+            make -j"$(nproc)"
+          )
+          cp "$libaji_dir/src/jtag/.libs/libaji_client.a" src/
+          ./bootstrap
+          ./configure --enable-aji_client
+          make -j"$(nproc)"
+
+      - name: Package and smoke-test the binary
+        run: |
+          staging="$(mktemp -d)"
+          install -s -m 755 src/openocd "$staging/openocd"
+          install -m 644 tcl/fpga/altera-agilex5.cfg "$staging/altera-agilex5.cfg"
+          "$staging/openocd" -c 'adapter driver aji_client' -c shutdown
+          mkdir -p release-assets
+          tar -czf release-assets/openocd-linux-x86_64.tar.gz -C "$staging" openocd altera-agilex5.cfg
+          cp "$staging/altera-agilex5.cfg" release-assets/
+
+      - name: Upload the release assets
+        uses: actions/upload-artifact@v7
+        with:
+          name: openocd-linux-x86_64
+          path: release-assets/
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download the release assets
+        uses: actions/download-artifact@v8
+        with:
+          name: openocd-linux-x86_64
+
+      - name: Publish the GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.build.outputs.release_tag }}
+        run: |
+          repo_api="repos/$GH_REPO"
+          master_sha=$(gh api "$repo_api/git/ref/heads/master" --jq '.object.sha')
+          if [[ "$GITHUB_SHA" != "$master_sha" ]]; then
+            echo 'Skipping release: master has moved since this build.'
+            exit 0
+          fi
+
+          if [[ "$RELEASE_TAG" == latest ]]; then
+            latest_sha=$(gh api "$repo_api/git/matching-refs/tags/latest" \
+              --jq '.[] | select(.ref == "refs/tags/latest") | .object.sha')
+            if [[ -z "$latest_sha" ]]; then
+              gh api --method POST "$repo_api/git/refs" -f ref=refs/tags/latest -f sha="$GITHUB_SHA" --silent
+            elif [[ "$latest_sha" != "$GITHUB_SHA" ]]; then
+              gh api --method PATCH "$repo_api/git/refs/tags/latest" -f sha="$GITHUB_SHA" -F force=true --silent
+            fi
+          fi
+
+          assets=(openocd-linux-x86_64.tar.gz altera-agilex5.cfg)
+          notes='OpenOCD with the Intel AJI client and Agilex 5 configuration, built on Debian Trixie for Linux x86-64. Install `libjim0.83` for the Jim Tcl runtime.'
+          if gh release view -- "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload --clobber -- "$RELEASE_TAG" "${assets[@]}"
+            gh release edit --latest --draft=false --prerelease=false -- "$RELEASE_TAG"
+          else
+            gh release create --verify-tag --latest --notes "$notes" -- "$RELEASE_TAG" "${assets[@]}"
+          fi
