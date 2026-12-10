@@ -75,7 +75,7 @@ jobs:
           "$staging/openocd" -c 'adapter driver aji_client' -c shutdown
           mkdir -p release-assets
           tar -czf release-assets/openocd-linux-x86_64.tar.gz -C "$staging" openocd
-          install -m 644 tcl/fpga/altera-agilex5.cfg release-assets/
+          install -m 644 tcl/fpga/altera-agilex3.cfg tcl/fpga/altera-agilex5.cfg release-assets/
 
       - name: Upload the release assets
         uses: actions/upload-artifact@v7
@@ -119,8 +119,8 @@ jobs:
             fi
           fi
 
-          assets=(openocd-linux-x86_64.tar.gz altera-agilex5.cfg)
-          notes='OpenOCD with the Intel AJI client and Agilex 5 configuration, built on Debian Trixie for Linux x86-64. Install `libjim0.83` for the Jim Tcl runtime.'
+          assets=(openocd-linux-x86_64.tar.gz altera-agilex3.cfg altera-agilex5.cfg)
+          notes='OpenOCD with the Intel AJI client and Agilex 3 and Agilex 5 configurations, built on Debian Trixie for Linux x86-64. Install `libjim0.83` for the Jim Tcl runtime.'
           if gh release view -- "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload --clobber -- "$RELEASE_TAG" "${assets[@]}"
             gh release edit --latest --draft=false --prerelease=false -- "$RELEASE_TAG"
